@@ -43,12 +43,15 @@
 /* Private variables ---------------------------------------------------------*/
 ADC_HandleTypeDef hadc1;
 
+TIM_HandleTypeDef htim2;
+
 UART_HandleTypeDef huart2;
 DMA_HandleTypeDef hdma_usart2_tx;
 
 /* USER CODE BEGIN PV */
 uint8_t ui8_rxByte;                    /* a interrupção recebe 1 byte por vez aqui */
 uint8_t ui8_rxBuf[RX_TAM];             /* os bytes vão sendo juntados aqui até formar a linha */
+uint16_t R1ADC = 0, R2ADC = 0,R3ADC = 0,R4ADC = 0;
 volatile uint16_t ui16_rxIdx = 0;      /* posição do próximo byte no buffer (volatile: muda na interrupção) */
 volatile uint8_t ui8_linhaPronta = 0;  /* 1 = chegou \r ou \n, a linha está pronta para tratar */
 /* USER CODE END PV */
@@ -59,6 +62,7 @@ static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_ADC1_Init(void);
+static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
 static void trataLinhaRecebida(void);  /* protótipo: a função fica lá embaixo, no USER CODE 4 */
 /* USER CODE END PFP */
@@ -99,6 +103,7 @@ int main(void)
   MX_DMA_Init();
   MX_USART2_UART_Init();
   MX_ADC1_Init();
+  MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   setvbuf(stdout, NULL, _IONBF, 0);              /* printf sai na hora, sem esperar o buffer encher */
   printf("Aula13 pronta (USART2 @ 115200)\r\n"); /* mensagem de partida no Supervisório */
@@ -109,12 +114,13 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   uint32_t li_tempoAtual = 0;
   uint32_t ADC_tempoAtual = 0;
+  HAL_TIM_Base_Init(&htim2);
   while (1)
   {
 	  if (HAL_GetTick() - li_tempoAtual >= 500)
 	      {
 	        li_tempoAtual = HAL_GetTick();
-	        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+	        //HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
 	        // HAL_Delay(500);
 	        //printf("oi");
 	      }
@@ -129,17 +135,18 @@ int main(void)
 		  {
 		      ADC_tempoAtual = HAL_GetTick();
 
-		      uint16_t R1ADC = 0, R2ADC = 0,R3ADC = 0;
 		      HAL_ADC_Start(&hadc1);
-		      if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
-		          R1ADC = HAL_ADC_GetValue(&hadc1);            /* rank 1: sensor de temperatura */
-		      if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
-		          R2ADC = HAL_ADC_GetValue(&hadc1);          /* rank 2: VREFINT */
-		      if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
-		    	  R3ADC = HAL_ADC_GetValue(&hadc1); /* rank 2: canal 0 */
-		      if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
-		    	  R3ADC = HAL_ADC_GetValue(&hadc1);/* rank 2: canal 0  */
-
+		      //if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
+		          //R3ADC = HAL_ADC_GetValue(&hadc1);            /* rank 1: sensor de temperatura */
+		      if (HAL_ADC_PollForConversion(&hadc1, 10000) == HAL_OK)
+		          R4ADC = HAL_ADC_GetValue(&hadc1);          /* rank 2: VREFINT */
+		      if (HAL_ADC_PollForConversion(&hadc1, 10000) == HAL_OK)
+		    	  R2ADC = HAL_ADC_GetValue(&hadc1); /* rank 2: canal 0 */
+		      if (HAL_ADC_PollForConversion(&hadc1, 10000) == HAL_OK)
+		    	  R1ADC = HAL_ADC_GetValue(&hadc1);/* rank 2: canal 0  */
+		      else{
+		    	  printf("[%8lu] erro na leitura do ADC3\r\n", (unsigned long)ADC_tempoAtual);
+		      }
 		      if (R2ADC == 0)                                  /* poll falhou: evita dividir por zero */
 		      {
 		          printf("[%8lu] erro na leitura do ADC\r\n", (unsigned long)ADC_tempoAtual);
@@ -237,10 +244,10 @@ static void MX_ADC1_Init(void)
   hadc1.Init.ScanConvMode = ENABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
-  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
-  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
+  hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T2_TRGO;
   hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-  hadc1.Init.NbrOfConversion = 4;
+  hadc1.Init.NbrOfConversion = 3;
   hadc1.Init.DMAContinuousRequests = DISABLE;
   hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
@@ -250,7 +257,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
   */
-  sConfig.Channel = ADC_CHANNEL_TEMPSENSOR;
+  sConfig.Channel = ADC_CHANNEL_0;
   sConfig.Rank = 1;
   sConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
@@ -269,17 +276,8 @@ static void MX_ADC1_Init(void)
 
   /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
   */
-  sConfig.Channel = ADC_CHANNEL_0;
+  sConfig.Channel = ADC_CHANNEL_TEMPSENSOR;
   sConfig.Rank = 3;
-  sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
-  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
-  */
-  sConfig.Rank = 4;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -287,6 +285,51 @@ static void MX_ADC1_Init(void)
   /* USER CODE BEGIN ADC1_Init 2 */
 
   /* USER CODE END ADC1_Init 2 */
+
+}
+
+/**
+  * @brief TIM2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 9999;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 1680;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+  HAL_TIM_Base_Start_IT(&htim2);
+  /* USER CODE END TIM2_Init 2 */
 
 }
 
@@ -424,6 +467,16 @@ static void trataLinhaRecebida(void){
 	ui16_rxIdx = 0;        /* zera a posição primeiro... */
 	ui8_linhaPronta = 0;   /* ...e só depois libera a interrupção para montar a próxima linha */
 }
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim){
+	if(htim == &htim2){
+		HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+	}
+	else{
+		printf("1\r\n");
+	}
+}
+
 /* USER CODE END 4 */
 
 /**
